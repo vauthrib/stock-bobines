@@ -82,7 +82,7 @@ type Operation = {
   revetement: string
 }
 
-const APP_VERSION = 'V1.57'
+const APP_VERSION = 'V1.58'
 
 // Nombre maximum de bobines par lot (même limite que l'API /api/receptions)
 const MAX_BOBINES_PAR_LOT = 250
@@ -1144,6 +1144,73 @@ export default function Home() {
     telechargerCSV(`analyse_bobines_mouvements${analysePeriodeActive() ? '_' + analysePeriodeActive().replace(/[^A-Za-z0-9]+/g, '-') : ''}_${new Date().toISOString().split('T')[0]}.csv`, lignes)
   }
 
+  // Export « états » : 1 ligne par bobine, triée cmd fab → client → date d'arrivée
+  // pour retrouver et additionner facilement les poids par commande, client ou date
+  const handleExportEtats = () => {
+    const dernierAvecClient = (l: LigneAnalyse): MvtAnalyse | null => {
+      for (let i = l.mvts.length - 1; i >= 0; i--) {
+        const m = l.mvts[i]
+        if (m.client || m.n_commande_client) return m
+      }
+      return null
+    }
+    const lignes: string[][] = [
+      [`États du stock — ${SITE.code} — exporté le ${fmtDateAnalyse(new Date().toISOString())}${analysePeriodeActive() ? ` — Sélection : ${analysePeriodeActive()}` : ''}`],
+      ['Code bobine', 'Cmd fab', 'Client', 'N° cmd client', 'Date arrivée', 'Date réception', 'Lot', 'Fournisseur', 'N° commande', 'Type produit', 'Dimension', 'Matière', 'Dureté', 'Revêtement', 'Poids initial (kg)', 'Poids en stock (kg)', 'Poids usine (kg)', 'Statut', 'Lieu', 'Nb sorties usine', 'Poids sorties (kg)', 'Nb retours usine', 'Poids retours (kg)', 'Net sorties (kg)', 'Dernier mouvement']
+    ]
+    const etats = analyseFiltrees.map(l => {
+      const m = dernierAvecClient(l)
+      const pSorties = poidsMouvements(l.sortiesUsine)
+      const pRetours = poidsMouvements(l.retoursUsine)
+      return {
+        l,
+        client: m?.client || '',
+        numClient: m?.n_commande_client || '',
+        pSorties,
+        pRetours,
+        pStock: poidsEnStock(l),
+        pUsine: l.lieu === 'USINE' ? l.poidsActuel : 0,
+        dernier: l.mvts.length ? l.mvts[l.mvts.length - 1].date_mouvement : ''
+      }
+    })
+    etats.sort((a, b) =>
+      (a.l.numCmdFab || '~').localeCompare(b.l.numCmdFab || '~', 'fr', { numeric: true }) ||
+      a.client.localeCompare(b.client, 'fr') ||
+      a.l.arrivee.localeCompare(b.l.arrivee) ||
+      a.l.code.localeCompare(b.l.code)
+    )
+    for (const e of etats) {
+      lignes.push([
+        e.l.code,
+        e.l.numCmdFab || '',
+        e.client,
+        e.numClient,
+        fmtDateAnalyse(e.l.arrivee),
+        fmtDateAnalyse(e.l.dateReception),
+        e.l.lot,
+        e.l.fournisseur,
+        e.l.numCommande,
+        e.l.typeProduit,
+        e.l.dimension,
+        e.l.matiere,
+        e.l.durete,
+        e.l.revetement,
+        e.l.poidsInitial.toFixed(2),
+        e.pStock.toFixed(2),
+        e.pUsine.toFixed(2),
+        LIBELLES_STATUT[e.l.statut] || e.l.statut,
+        LIBELLES_LIEU[e.l.lieu] || e.l.lieu,
+        String(e.l.sortiesUsine.length),
+        e.pSorties.toFixed(2),
+        String(e.l.retoursUsine.length),
+        e.pRetours.toFixed(2),
+        poidsNet(e.pSorties, e.pRetours).toFixed(2),
+        e.dernier ? fmtDateAnalyse(e.dernier) : ''
+      ])
+    }
+    telechargerCSV(`etats_stock_${SITE.code}_${new Date().toISOString().split('T')[0]}.csv`, lignes)
+  }
+
   if (!isAuthenticated) {
     return (
       <div className="min-h-screen flex items-center justify-center p-3 sm:p-6" style={{ backgroundImage: degradeSite }}>
@@ -1452,7 +1519,7 @@ export default function Home() {
     return (
       <div className="min-h-screen p-2 sm:p-6"><div className="max-w-6xl mx-auto bg-white rounded-lg shadow-lg p-3 sm:p-8">
         <div className="flex flex-wrap justify-between items-center gap-2 mb-6">
-          <h1 className="text-lg sm:text-2xl font-bold text-teal-900">📈 Analyse des mouvements</h1>
+          <h1 className="text-lg sm:text-2xl font-bold text-teal-900">📈 Analyse des mouvements <span className="ml-2 text-sm bg-gray-200 text-gray-700 px-2 py-1 rounded align-middle">Version {APP_VERSION}</span></h1>
           <div className="flex gap-2">
             <button onClick={chargerAnalyse} className="bg-gray-200 hover:bg-gray-300 px-4 py-2 rounded-md text-sm">🔄 Actualiser</button>
             <button onClick={() => { setCurrentPage('autre'); setAutreSection('actions') }} className="text-red-600">✕</button>
@@ -1594,6 +1661,7 @@ export default function Home() {
         <div className="flex flex-wrap gap-3 mb-6">
           <button onClick={handleExportAnalyseSynthese} className="bg-green-600 hover:bg-green-700 text-white px-5 py-2 rounded-md text-sm font-semibold">📥 Exporter la synthèse (CSV)</button>
           <button onClick={handleExportAnalyseDetail} className="bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2 rounded-md text-sm font-semibold">📥 Exporter le détail des mouvements (CSV)</button>
+          <button onClick={handleExportEtats} className="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2 rounded-md text-sm font-semibold">📥 Exporter les états (CSV)</button>
         </div>
         {chargementAnalyse ? <p className="text-center py-8 text-gray-500">Chargement…</p> : resultatsCmdFab ? (
           resultatsCmdFab.length === 0 ? <p className="text-center py-8 text-gray-500">Aucune bobine avec une cmd fab contenant « {rechercheCmdFab.trim()} »</p> : (
@@ -1693,29 +1761,31 @@ export default function Home() {
                     <p className="font-bold text-gray-800">{g.icone}{' '}{g.parties.map((p, i) => (<Fragment key={i}>{i > 0 ? ' · ' : ''}{p.rev ? <span style={couleurRevItem(p.rev)}>{p.t}</span> : p.dur ? <span className={classeDurete(p.dur)}>{p.t}</span> : (groupeAnalyse === 'diametre' && i === 0 ? <span className="text-lg sm:text-xl">{p.t}</span> : p.t)}</Fragment>))}{g.parties.length > 0 && g.label ? ' · ' : ''}{groupeAnalyse === 'diametre' && g.label ? <span className="text-lg sm:text-xl">{g.label}</span> : g.label}{' '}<span className="text-xs font-normal text-gray-600">{g.sousTitreParts.length > 0 ? <>{g.sousTitreParts.map((p, i) => (<Fragment key={i}>{i > 0 ? ' · ' : ''}{p.rev ? <span style={couleurRevItem(p.rev)}>{p.t}</span> : p.dur ? <span className={classeDurete(p.dur)}>{p.t}</span> : p.t}</Fragment>))}{' · '}</> : (groupeAnalyse === 'mouvements' || groupeAnalyse === 'fournisseur') ? <>{g.sousTitre}{' · '}</> : null}{g.bobines.length} bobine(s) en stock : <span className={groupeAnalyse === 'diametre' ? 'text-lg sm:text-xl font-bold text-green-800' : 'text-base font-bold text-green-800'}>{pStock.toFixed(2)} kg</span>{groupeAnalyse === 'mouvements' && <> · <span className="font-bold text-orange-700">net stock → usine : {pTransfere.toFixed(2)} kg</span></>} · {nSorties} {groupeAnalyse === 'mouvements' ? 'transfert(s) stock→usine' : 'sortie(s) usine'} · {nRetours} retour(s) · {nRebuts} rebut(s)</span></p>
                   </div>
                   {analyseModeDetail && (<div className="overflow-x-auto"><table className="w-full text-xs sm:text-sm">
-                    <thead className="bg-gray-50"><tr><th className="px-2 py-2 text-left whitespace-nowrap" style={{ width: '9%' }}>Bobine</th><th className="px-2 py-2 text-left whitespace-nowrap" style={{ width: '7%' }}>Dim</th><th className="px-2 py-2 text-right whitespace-nowrap" style={{ width: '6%' }}>Poids init.</th><th className="px-2 py-2 text-left whitespace-nowrap" style={{ width: '8%' }}>Arrivée</th><th className="px-2 py-2 text-left whitespace-nowrap" style={{ width: '8%' }}>Cmd fab</th><th className="px-2 py-2 text-left whitespace-nowrap">{groupeAnalyse === 'mouvements' ? 'Transferts (période)' : 'Sorties usine'}</th><th className="px-2 py-2 text-left whitespace-nowrap">{groupeAnalyse === 'mouvements' ? 'Retours (période)' : 'Retours usine'}</th><th className="px-2 py-2 text-left whitespace-nowrap">Mise en déchet</th><th className="px-2 py-2 text-right whitespace-nowrap" style={{ width: '7%' }}>Poids stock</th><th className="sticky right-0 z-10 bg-gray-50 border-l border-gray-200 px-2 py-2 text-left whitespace-nowrap" style={{ width: '7%' }}>Lieu</th></tr></thead>
+                    <thead className="bg-gray-50"><tr><th className="px-2 py-2 text-left whitespace-nowrap" style={{ width: '10%' }}>Bobine</th><th className="px-2 py-2 text-left whitespace-nowrap" style={{ width: '6%' }}>Dim</th><th className="px-2 py-2 text-left whitespace-nowrap" style={{ width: '5%' }}>Dureté</th><th className="px-2 py-2 text-left whitespace-nowrap" style={{ width: '7%' }}>Revêt.</th><th className="px-2 py-2 text-right whitespace-nowrap" style={{ width: '6%' }}>Poids init.</th><th className="px-2 py-2 text-left whitespace-nowrap" style={{ width: '8%' }}>Arrivée</th><th className="px-2 py-2 text-left whitespace-nowrap" style={{ width: '8%' }}>Cmd fab</th><th className="px-2 py-2 text-left whitespace-nowrap">{groupeAnalyse === 'mouvements' ? 'Transferts (période)' : 'Sorties usine'}</th><th className="px-2 py-2 text-left whitespace-nowrap">{groupeAnalyse === 'mouvements' ? 'Retours (période)' : 'Retours usine'}</th><th className="px-2 py-2 text-left whitespace-nowrap">Mise en déchet</th><th className="px-2 py-2 text-right whitespace-nowrap" style={{ width: '7%' }}>Poids stock</th><th className="sticky right-0 z-10 bg-gray-50 border-l border-gray-200 px-2 py-2 text-left whitespace-nowrap" style={{ width: '6%' }}>Lieu</th></tr></thead>
                     <tbody>
                       {g.bobines.map(l => (
                         <Fragment key={l.id}>
                           <tr onClick={() => setBobineAnalyseDetail(bobineAnalyseDetail === l.id ? null : l.id)} className={`border-b cursor-pointer whitespace-nowrap ${bobineAnalyseDetail === l.id ? 'bg-teal-50' : 'hover:bg-gray-50'}`}>
-                            <td className="px-3 py-2 font-mono font-semibold">{bobineAnalyseDetail === l.id ? '▾' : '▸'} {l.code}</td>
-                            <td className="px-3 py-2">{l.dimension}</td>
-                            <td className="px-3 py-2 text-right">{l.poidsInitial.toFixed(2)}</td>
-                            <td className="px-3 py-2 whitespace-nowrap">{fmtDateAnalyse(l.arrivee)}</td>
-                            <td className="px-3 py-2 font-mono text-xs">{l.numCmdFab || <span className="text-gray-400">-</span>}</td>
-                            <td className="px-3 py-2 text-xs">{(() => {
+                            <td className="px-2 py-2 font-mono font-semibold whitespace-nowrap">{bobineAnalyseDetail === l.id ? '▾' : '▸'} {l.code}</td>
+                            <td className="px-2 py-2 whitespace-nowrap">{l.dimension}</td>
+                            <td className={`px-2 py-2 whitespace-nowrap ${classeDurete(l.durete)}`}>{l.durete}</td>
+                            <td className="px-2 py-2 whitespace-nowrap" style={couleurRevItem(l.revetement)}>{l.revetement}</td>
+                            <td className="px-2 py-2 text-right tabular-nums">{l.poidsInitial.toFixed(2)}</td>
+                            <td className="px-2 py-2 whitespace-nowrap">{fmtDateAnalyse(l.arrivee)}</td>
+                            <td className="px-2 py-2 font-mono text-xs">{l.numCmdFab || <span className="text-gray-400">-</span>}</td>
+                            <td className="px-2 py-2 text-xs">{(() => {
                               const tr = transfertsAffiches(l)
                               if (tr.length === 0) return <span className="text-gray-400">-</span>
                               const txt = tr.map(t => `${fmtDateAnalyse(t.mvt.date_mouvement)}${groupeAnalyse === 'mouvements' ? ` (${t.poids.toFixed(2)} kg)` : ''}`).join(' · ')
                               return <>{txt}{groupeAnalyse === 'mouvements' && <span className="font-semibold text-orange-700">{` · net : ${(analyseTransfers.get(l.id)?.poidsNet ?? 0).toFixed(2)} kg`}</span>}</>
                             })()}</td>
-                            <td className="px-3 py-2 text-xs">{retoursAffiches(l).length === 0 ? <span className="text-gray-400">-</span> : retoursAffiches(l).map(m => `${fmtDateAnalyse(m.date_mouvement)} (${parseFloat(m.poids_mouvement).toFixed(2)} kg)`).join(' · ')}</td>
-                            <td className="px-3 py-2 text-xs text-red-700">{l.dechets.map(m => `🗑️ ${fmtDateAnalyse(m.date_mouvement)}`).join(' · ')}</td>
-                            <td className="px-3 py-2 text-right font-semibold text-green-800">{affichagePoidsEnStock(l)}</td>
+                            <td className="px-2 py-2 text-xs">{retoursAffiches(l).length === 0 ? <span className="text-gray-400">-</span> : retoursAffiches(l).map(m => `${fmtDateAnalyse(m.date_mouvement)} (${parseFloat(m.poids_mouvement).toFixed(2)} kg)`).join(' · ')}</td>
+                            <td className="px-2 py-2 text-xs text-red-700">{l.dechets.map(m => `🗑️ ${fmtDateAnalyse(m.date_mouvement)}`).join(' · ')}</td>
+                            <td className="px-2 py-2 text-right font-semibold text-green-800 tabular-nums">{affichagePoidsEnStock(l)}</td>
                             <td className={`sticky right-0 z-10 border-l border-gray-200 px-2 py-2 text-xs ${bobineAnalyseDetail === l.id ? 'bg-teal-50' : 'bg-white'}`}>{LIBELLES_LIEU[l.lieu] || l.lieu}</td>
                           </tr>
                           {bobineAnalyseDetail === l.id && (
-                            <tr><td colSpan={10} className="bg-blue-50 px-4 py-3">
+                            <tr><td colSpan={12} className="bg-blue-50 px-4 py-3">
                               <p className="text-xs font-semibold mb-2">Historique complet — {l.code}{l.numCmdFab ? ` · Cmd fab : ${l.numCmdFab}` : ''}</p>
                               <table className="w-full text-xs">
                                 <thead><tr className="text-gray-600"><th className="text-left py-1 pr-3">Date</th><th className="text-left py-1 pr-3">Pointage</th><th className="text-right py-1 pr-3">Poids (kg)</th><th className="text-left py-1 pr-3">Lieu</th><th className="text-left py-1 pr-3">Client</th><th className="text-left py-1">Note</th></tr></thead>
