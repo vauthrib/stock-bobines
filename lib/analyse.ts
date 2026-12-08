@@ -70,6 +70,24 @@ export const poidsLorsMouvements = (mvts: MvtHistorique[], poidsInitial: number)
 // (le poids réellement consommé par l'usine, plus celui qui y est encore)
 export const poidsNet = (poidsSorties: number, poidsRetours: number) => poidsSorties - poidsRetours
 
+// Poids resté à l'usine pour une bobine : ce qu'elle a laissé sur place.
+// Une sortie vers l'usine ne porte aucun poids : la bobine part avec tout son poids
+// initial et chaque retour ne rapporte que le poids restant sur la bobine.
+// Le poids resté à l'usine est donc le poids initial diminué du poids du dernier
+// retour au stock (96 kg partis, 33 kg revenus → 63 kg restés à l'usine, et non 33).
+// 0 tant que la bobine n'est jamais partie vers l'usine.
+export const poidsResteUsine = (mvts: MvtHistorique[], poidsInitial: number) => {
+  let parti = false
+  let dernierRetour: number | null = null
+  for (const m of mvts) {
+    if (versUsine(m.type_mouvement)) parti = true
+    else if (m.type_mouvement === 'RETOUR_USINE') dernierRetour = parseFloat(String(m.poids_mouvement)) || 0
+  }
+  if (!parti) return 0
+  const initial = Number.isFinite(poidsInitial) ? poidsInitial : 0
+  return Math.max(0, initial - (dernierRetour ?? 0))
+}
+
 // Poids à afficher pour un mouvement : le poids enregistré, sinon le poids reconstitué
 export const poidsAffiche = (m: MvtPondere, poidsReconstitue?: number) => {
   const p = parseFloat(String(m.poids_mouvement)) || 0

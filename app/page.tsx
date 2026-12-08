@@ -7,7 +7,7 @@ import { QRCodeSVG } from 'qrcode.react'
 import { REVETEMENTS_BASE, couleurRevetementDefaut, classeStyleDurete, COULEURS_PROPOSEES, STYLES_DURETE } from '@/lib/revetement'
 import { nombreCsv } from '@/lib/csv'
 import { SITE, URL_SITE, degradeSite } from '@/lib/site'
-import { isoJour, jourIlYaMois, mouvementsPeriode, poidsMouvements, libellePeriode, poidsLorsMouvements, poidsAffiche, versUsine, dansPeriode, poidsNet } from '@/lib/analyse'
+import { isoJour, jourIlYaMois, mouvementsPeriode, poidsMouvements, libellePeriode, poidsLorsMouvements, poidsAffiche, versUsine, dansPeriode, poidsNet, poidsResteUsine } from '@/lib/analyse'
 
 // ================= TYPES =================
 
@@ -82,7 +82,7 @@ type Operation = {
   revetement: string
 }
 
-const APP_VERSION = 'V1.58'
+const APP_VERSION = 'V1.59'
 
 // Nombre maximum de bobines par lot (même limite que l'API /api/receptions)
 const MAX_BOBINES_PAR_LOT = 250
@@ -932,6 +932,14 @@ export default function Home() {
     ? <span className="text-gray-300">-</span>
     : poidsEnStock(l).toFixed(2)
 
+  // Poids réellement sorti vers l'usine : les sorties ne portent pas de poids, on le reconstitue
+  const poidsSortisUsine = (l: LigneAnalyse) => {
+    const poids = poidsLorsMouvements(l.mvts, l.poidsInitial)
+    return l.mvts.reduce((s, m, i) => versUsine(m.type_mouvement) ? s + (poids.get(i) ?? 0) : s, 0)
+  }
+  // Poids resté à l'usine : poids initial − poids du dernier retour (96 partis, 33 revenus → 63)
+  const poidsResteUsineBobine = (l: LigneAnalyse) => poidsResteUsine(l.mvts, l.poidsInitial)
+
   // Duretés / revêtements proposés restreints à la dimension choisie (comme l'État du stock)
   const analyseDuretesDispo = useMemo(() => Array.from(new Set(lignesAnalyse.filter(l => !analyseDimSels.length || analyseDimSels.includes(l.dimension)).map(l => l.durete))).sort(), [lignesAnalyse, analyseDimSels])
   const analyseRevsDispo = useMemo(() => Array.from(new Set(lignesAnalyse.filter(l => (!analyseDimSels.length || analyseDimSels.includes(l.dimension)) && (!analyseDureteSel || l.durete === analyseDureteSel)).map(l => l.revetement))).sort(), [lignesAnalyse, analyseDimSels, analyseDureteSel])
@@ -1048,7 +1056,7 @@ export default function Home() {
     for (const l of analyseFiltrees) {
       poidsInitial += l.poidsInitial
       if (l.lieu === 'STOCK_PRINCIPAL') poidsStock += l.poidsActuel
-      if (l.lieu === 'USINE') poidsUsine += l.poidsActuel
+      if (l.lieu === 'USINE') poidsUsine += poidsResteUsine(l.mvts, l.poidsInitial)
       nbSorties += l.sortiesUsine.length
       nbRetours += l.retoursUsine.length
       if (l.dechets.length > 0) nbRebuts++
@@ -1156,20 +1164,19 @@ export default function Home() {
     }
     const lignes: string[][] = [
       [`États du stock — ${SITE.code} — exporté le ${fmtDateAnalyse(new Date().toISOString())}${analysePeriodeActive() ? ` — Sélection : ${analysePeriodeActive()}` : ''}`],
-      ['Code bobine', 'Cmd fab', 'Client', 'N° cmd client', 'Date arrivée', 'Date réception', 'Lot', 'Fournisseur', 'N° commande', 'Type produit', 'Dimension', 'Matière', 'Dureté', 'Revêtement', 'Poids initial (kg)', 'Poids en stock (kg)', 'Poids usine (kg)', 'Statut', 'Lieu', 'Nb sorties usine', 'Poids sorties (kg)', 'Nb retours usine', 'Poids retours (kg)', 'Net sorties (kg)', 'Dernier mouvement']
+      ['Code bobine', 'Cmd fab', 'Client', 'N° cmd client', 'Date arrivée', 'Date réception', 'Lot', 'Fournisseur', 'N° commande', 'Type produit', 'Dimension', 'Matière', 'Dureté', 'Revêtement', 'Poids initial (kg)', 'Poids en stock (kg)', 'Reste usine (kg)', 'Statut', 'Lieu', 'Nb sorties usine', 'Poids sorties (kg)', 'Nb retours usine', 'Poids retours (kg)', 'Net sorties (kg)', 'Dernier mouvement']
     ]
     const etats = analyseFiltrees.map(l => {
       const m = dernierAvecClient(l)
-      const pSorties = poidsMouvements(l.sortiesUsine)
       const pRetours = poidsMouvements(l.retoursUsine)
       return {
         l,
         client: m?.client || '',
         numClient: m?.n_commande_client || '',
-        pSorties,
+        pSorties: poidsSortisUsine(l),
         pRetours,
         pStock: poidsEnStock(l),
-        pUsine: l.lieu === 'USINE' ? l.poidsActuel : 0,
+        pUsine: poidsResteUsine(l.mvts, l.poidsInitial),
         dernier: l.mvts.length ? l.mvts[l.mvts.length - 1].date_mouvement : ''
       }
     })
@@ -1648,7 +1655,7 @@ export default function Home() {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
           <div className="bg-blue-50 border rounded-md p-3 text-center"><p className="text-xs text-gray-600">Bobines</p><p className="text-xl font-bold text-blue-800">{analyseTotal.nbBobines}</p></div>
           <div className="bg-gray-50 border rounded-md p-3 text-center"><p className="text-xs text-gray-600">Poids initial total</p><p className="text-xl font-bold text-gray-800">{analyseTotal.poidsInitial.toFixed(2)} kg</p></div>
-          <div className="bg-green-50 border-2 border-green-300 rounded-md p-3 text-center"><p className="text-xs text-gray-600">En stock</p><p className="text-4xl font-bold text-green-800">{analyseTotal.poidsStock.toFixed(2)} kg</p><p className="text-xs text-gray-500">En usine : {analyseTotal.poidsUsine.toFixed(2)} kg</p></div>
+          <div className="bg-green-50 border-2 border-green-300 rounded-md p-3 text-center"><p className="text-xs text-gray-600">En stock</p><p className="text-4xl font-bold text-green-800">{analyseTotal.poidsStock.toFixed(2)} kg</p><p className="text-xs text-gray-500">Resté à l'usine : {analyseTotal.poidsUsine.toFixed(2)} kg</p></div>
           <div className="bg-purple-50 border rounded-md p-3 text-center"><p className="text-xs text-gray-600">Sorties usine / retours</p><p className="text-xl font-bold text-purple-800">{analyseTotal.nbSorties} / {analyseTotal.nbRetours}</p><p className="text-xs text-gray-500">Rebuts : {analyseTotal.nbRebuts}</p></div>
           {groupeAnalyse === 'mouvements' && (
             <div className="bg-orange-50 border-2 border-orange-300 rounded-md p-3 text-center">
@@ -1761,7 +1768,7 @@ export default function Home() {
                     <p className="font-bold text-gray-800">{g.icone}{' '}{g.parties.map((p, i) => (<Fragment key={i}>{i > 0 ? ' · ' : ''}{p.rev ? <span style={couleurRevItem(p.rev)}>{p.t}</span> : p.dur ? <span className={classeDurete(p.dur)}>{p.t}</span> : (groupeAnalyse === 'diametre' && i === 0 ? <span className="text-lg sm:text-xl">{p.t}</span> : p.t)}</Fragment>))}{g.parties.length > 0 && g.label ? ' · ' : ''}{groupeAnalyse === 'diametre' && g.label ? <span className="text-lg sm:text-xl">{g.label}</span> : g.label}{' '}<span className="text-xs font-normal text-gray-600">{g.sousTitreParts.length > 0 ? <>{g.sousTitreParts.map((p, i) => (<Fragment key={i}>{i > 0 ? ' · ' : ''}{p.rev ? <span style={couleurRevItem(p.rev)}>{p.t}</span> : p.dur ? <span className={classeDurete(p.dur)}>{p.t}</span> : p.t}</Fragment>))}{' · '}</> : (groupeAnalyse === 'mouvements' || groupeAnalyse === 'fournisseur') ? <>{g.sousTitre}{' · '}</> : null}{g.bobines.length} bobine(s) en stock : <span className={groupeAnalyse === 'diametre' ? 'text-lg sm:text-xl font-bold text-green-800' : 'text-base font-bold text-green-800'}>{pStock.toFixed(2)} kg</span>{groupeAnalyse === 'mouvements' && <> · <span className="font-bold text-orange-700">net stock → usine : {pTransfere.toFixed(2)} kg</span></>} · {nSorties} {groupeAnalyse === 'mouvements' ? 'transfert(s) stock→usine' : 'sortie(s) usine'} · {nRetours} retour(s) · {nRebuts} rebut(s)</span></p>
                   </div>
                   {analyseModeDetail && (<div className="overflow-x-auto"><table className="w-full text-xs sm:text-sm">
-                    <thead className="bg-gray-50"><tr><th className="px-2 py-2 text-left whitespace-nowrap" style={{ width: '10%' }}>Bobine</th><th className="px-2 py-2 text-left whitespace-nowrap" style={{ width: '6%' }}>Dim</th><th className="px-2 py-2 text-left whitespace-nowrap" style={{ width: '5%' }}>Dureté</th><th className="px-2 py-2 text-left whitespace-nowrap" style={{ width: '7%' }}>Revêt.</th><th className="px-2 py-2 text-right whitespace-nowrap" style={{ width: '6%' }}>Poids init.</th><th className="px-2 py-2 text-left whitespace-nowrap" style={{ width: '8%' }}>Arrivée</th><th className="px-2 py-2 text-left whitespace-nowrap" style={{ width: '8%' }}>Cmd fab</th><th className="px-2 py-2 text-left whitespace-nowrap">{groupeAnalyse === 'mouvements' ? 'Transferts (période)' : 'Sorties usine'}</th><th className="px-2 py-2 text-left whitespace-nowrap">{groupeAnalyse === 'mouvements' ? 'Retours (période)' : 'Retours usine'}</th><th className="px-2 py-2 text-left whitespace-nowrap">Mise en déchet</th><th className="px-2 py-2 text-right whitespace-nowrap" style={{ width: '7%' }}>Poids stock</th><th className="sticky right-0 z-10 bg-gray-50 border-l border-gray-200 px-2 py-2 text-left whitespace-nowrap" style={{ width: '6%' }}>Lieu</th></tr></thead>
+                    <thead className="bg-gray-50"><tr><th className="px-2 py-2 text-left whitespace-nowrap" style={{ width: '10%' }}>Bobine</th><th className="px-2 py-2 text-left whitespace-nowrap" style={{ width: '6%' }}>Dim</th><th className="px-2 py-2 text-left whitespace-nowrap" style={{ width: '5%' }}>Dureté</th><th className="px-2 py-2 text-left whitespace-nowrap" style={{ width: '7%' }}>Revêt.</th><th className="px-2 py-2 text-right whitespace-nowrap" style={{ width: '6%' }}>Poids init.</th><th className="px-2 py-2 text-left whitespace-nowrap" style={{ width: '8%' }}>Arrivée</th><th className="px-2 py-2 text-left whitespace-nowrap" style={{ width: '8%' }}>Cmd fab</th><th className="px-2 py-2 text-left whitespace-nowrap">{groupeAnalyse === 'mouvements' ? 'Transferts (période)' : 'Sorties usine'}</th><th className="px-2 py-2 text-left whitespace-nowrap">{groupeAnalyse === 'mouvements' ? 'Retours (période)' : 'Retours usine'}</th><th className="px-2 py-2 text-left whitespace-nowrap">Mise en déchet</th><th className="px-2 py-2 text-right whitespace-nowrap" style={{ width: '6%' }}>Reste usine</th><th className="px-2 py-2 text-right whitespace-nowrap" style={{ width: '7%' }}>Poids stock</th><th className="sticky right-0 z-10 bg-gray-50 border-l border-gray-200 px-2 py-2 text-left whitespace-nowrap" style={{ width: '6%' }}>Lieu</th></tr></thead>
                     <tbody>
                       {g.bobines.map(l => (
                         <Fragment key={l.id}>
@@ -1781,11 +1788,12 @@ export default function Home() {
                             })()}</td>
                             <td className="px-2 py-2 text-xs">{retoursAffiches(l).length === 0 ? <span className="text-gray-400">-</span> : retoursAffiches(l).map(m => `${fmtDateAnalyse(m.date_mouvement)} (${parseFloat(m.poids_mouvement).toFixed(2)} kg)`).join(' · ')}</td>
                             <td className="px-2 py-2 text-xs text-red-700">{l.dechets.map(m => `🗑️ ${fmtDateAnalyse(m.date_mouvement)}`).join(' · ')}</td>
+                            <td className="px-2 py-2 text-right tabular-nums">{poidsResteUsineBobine(l) === 0 ? <span className="text-gray-300">-</span> : `${poidsResteUsineBobine(l).toFixed(2)}`}</td>
                             <td className="px-2 py-2 text-right font-semibold text-green-800 tabular-nums">{affichagePoidsEnStock(l)}</td>
                             <td className={`sticky right-0 z-10 border-l border-gray-200 px-2 py-2 text-xs ${bobineAnalyseDetail === l.id ? 'bg-teal-50' : 'bg-white'}`}>{LIBELLES_LIEU[l.lieu] || l.lieu}</td>
                           </tr>
                           {bobineAnalyseDetail === l.id && (
-                            <tr><td colSpan={12} className="bg-blue-50 px-4 py-3">
+                            <tr><td colSpan={13} className="bg-blue-50 px-4 py-3">
                               <p className="text-xs font-semibold mb-2">Historique complet — {l.code}{l.numCmdFab ? ` · Cmd fab : ${l.numCmdFab}` : ''}</p>
                               <table className="w-full text-xs">
                                 <thead><tr className="text-gray-600"><th className="text-left py-1 pr-3">Date</th><th className="text-left py-1 pr-3">Pointage</th><th className="text-right py-1 pr-3">Poids (kg)</th><th className="text-left py-1 pr-3">Lieu</th><th className="text-left py-1 pr-3">Client</th><th className="text-left py-1">Note</th></tr></thead>
@@ -1855,7 +1863,7 @@ export default function Home() {
 
   if (currentPage === 'retour_usine') {
     const usine = bobines.filter(b => b.lieu === 'USINE')
-    return (<div className="min-h-screen p-2 sm:p-6"><div className="max-w-4xl mx-auto bg-white rounded-lg shadow-lg p-3 sm:p-8"><div className="flex flex-wrap justify-between items-center gap-2 mb-6"><h1 className="text-lg sm:text-2xl font-bold text-indigo-900">🔙 Retour Usine</h1><button onClick={() => { setCurrentPage('autre'); setAutreSection('actions'); setSelectedBobine(null) }} className="text-red-600">✕</button></div>{!selectedBobine ? (<div className="space-y-4"><button onClick={startScanner} className="w-full bg-blue-600 text-white py-3 rounded-md">📷 Scanner</button><div className="max-h-96 overflow-y-auto space-y-2">{usine.map(b => (<div key={b.id} onClick={() => setSelectedBobine(b)} className="p-3 border rounded-md hover:bg-indigo-50 cursor-pointer"><div className="font-mono font-semibold">{b.code_bobine}</div><div className="text-sm text-gray-600">{b.num_commande_fabrication} - {b.poids_actuel} kg</div></div>))}</div></div>) : (<div className="space-y-4"><div className="bg-indigo-50 border rounded-md p-4"><p className="font-mono font-semibold text-lg">{selectedBobine.code_bobine}</p><p className="text-sm">Cmd: {selectedBobine.num_commande_fabrication}</p></div><input type="number" step="0.01" value={poidsRestant} onChange={e => setPoidsRestant(e.target.value)} className="w-full px-4 py-2 border rounded-md" placeholder="0 = terminée" /><p className="text-xs text-gray-500">0 kg = bobine terminée · Poids identique = retour sans consommation</p><button onClick={handleRetourUsine} className="w-full bg-green-600 text-white py-2 rounded-md">✓ Valider</button></div>)}</div></div>)
+    return (<div className="min-h-screen p-2 sm:p-6"><div className="max-w-4xl mx-auto bg-white rounded-lg shadow-lg p-3 sm:p-8"><div className="flex flex-wrap justify-between items-center gap-2 mb-6"><h1 className="text-lg sm:text-2xl font-bold text-indigo-900">🔙 Retour Usine</h1><button onClick={() => { setCurrentPage('autre'); setAutreSection('actions'); setSelectedBobine(null) }} className="text-red-600">✕</button></div>{!selectedBobine ? (<div className="space-y-4"><button onClick={startScanner} className="w-full bg-blue-600 text-white py-3 rounded-md">📷 Scanner</button><div className="max-h-96 overflow-y-auto space-y-2">{usine.map(b => (<div key={b.id} onClick={() => setSelectedBobine(b)} className="p-3 border rounded-md hover:bg-indigo-50 cursor-pointer"><div className="font-mono font-semibold">{b.code_bobine}</div><div className="text-sm text-gray-600">{b.num_commande_fabrication} - {b.poids_actuel} kg sur la bobine</div></div>))}</div></div>) : (<div className="space-y-4"><div className="bg-indigo-50 border rounded-md p-4"><p className="font-mono font-semibold text-lg">{selectedBobine.code_bobine}</p><p className="text-sm">Cmd: {selectedBobine.num_commande_fabrication}</p></div><input type="number" step="0.01" value={poidsRestant} onChange={e => setPoidsRestant(e.target.value)} className="w-full px-4 py-2 border rounded-md" placeholder="0 = terminée" /><p className="text-xs text-gray-500">0 kg = bobine terminée · Poids identique = retour sans consommation</p><button onClick={handleRetourUsine} className="w-full bg-green-600 text-white py-2 rounded-md">✓ Valider</button></div>)}</div></div>)
   }
 
   if (currentPage === 'retour') {

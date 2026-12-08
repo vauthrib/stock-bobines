@@ -12,6 +12,7 @@ type Bobine = {
   poids_actuel: string
   statut: string
   lieu: string
+  poids_reste_usine?: number
   num_commande_fabrication: string | null
   reception: {
     code_fournisseur: string
@@ -467,6 +468,9 @@ export default function BobinePage() {
             <div className="flex justify-between py-2 border-b"><span className="text-gray-600">Dureté</span><span className={`font-semibold ${classeDurete(r.durete)}`}>{r.durete}</span></div>
             <div className="flex justify-between py-2 border-b"><span className="text-gray-600">Revêtement</span><span className="font-semibold" style={couleurRevItem(r.revetement)}>{r.revetement}</span></div>
             <div className="flex justify-between py-2 border-b"><span className="text-gray-600">Poids initial</span><span className="font-semibold">{bobine.poids_initial} kg</span></div>
+            {bobine.lieu === 'USINE' && (
+              <div className="flex justify-between py-2 border-b"><span className="text-gray-600">Resté à l'usine</span><span className="font-semibold text-purple-800">{(bobine.poids_reste_usine ?? 0).toFixed(2)} kg</span></div>
+            )}
             <div className="flex justify-between py-2 border-b"><span className="text-gray-600">Date réception</span><span className="font-semibold">{new Date(r.date_reception).toLocaleDateString('fr-FR')}</span></div>
             {bobine.num_commande_fabrication && (<div className="flex justify-between py-2 border-b"><span className="text-gray-600">Commande fabrication</span><span className="font-semibold">{bobine.num_commande_fabrication}</span></div>)}
           </div>
